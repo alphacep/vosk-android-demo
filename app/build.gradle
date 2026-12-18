@@ -5,13 +5,13 @@ plugins {
 android {
     namespace 'org.vosk.demo'
     compileSdk 34
-
-    defaultConfig {
-        applicationId "org.vosk.demo"
-        minSdk 26
-        targetSdk 34
-        versionCode 1
-        versionName "1.0"
+defaultConfig {
+    applicationId "org.vosk.demo"
+    minSdk 26
+    targetSdk 34
+    versionCode 1
+    versionName "1.0"
+}
     }
 
     compileOptions {
