@@ -16,32 +16,24 @@ import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.vosk.LibVosk;
-import org.vosk.LogLevel;
-import org.vosk.Model;
-import org.vosk.Recognizer;
-import org.vosk.android.RecognitionListener;
-import org.vosk.android.SpeechService;
-import org.vosk.android.StorageService;
+import ai.moonshine.voice.MicTranscriber;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public class VoskActivity extends Activity implements RecognitionListener {
+public class VoskActivity extends Activity {
 
-    private static final int PERMISSIONS_REQUEST_RECORD_AUDIO = 1;
-
-    private Model model;
-    private SpeechService speechService;
+    private static final int PERM_REQ = 1;
+    private MicTranscriber mic;
     private TextView resultView;
     private Button micButton;
-
+    private volatile boolean isListening = false;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final StringBuilder committedText = new StringBuilder();
-    private String currentPartial = "";
     private File draftFile;
 
     @Override
@@ -54,6 +46,8 @@ public class VoskActivity extends Activity implements RecognitionListener {
 
         resultView = findViewById(R.id.result_text);
         micButton = findViewById(R.id.recognize_mic);
+        micButton.setText("Initializing Moonshine...");
+        micButton.setEnabled(false);
 
         View fileBtn = findViewById(R.id.recognize_file);
         if (fileBtn != null) fileBtn.setVisibility(View.GONE);
@@ -61,81 +55,75 @@ public class VoskActivity extends Activity implements RecognitionListener {
         if (pauseBtn != null) pauseBtn.setVisibility(View.GONE);
 
         resultView.setOnClickListener(v -> copyToClipboard());
-        updateDisplay();
-
-        LibVosk.setLogLevel(LogLevel.INFO);
-        micButton.setOnClickListener(view -> toggleMic());
-
-        int permissionCheck = ContextCompat.checkSelfPermission(getApplicationContext(), Manifest.permission.RECORD_AUDIO);
-        if (permissionCheck != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, PERMISSIONS_REQUEST_RECORD_AUDIO);
+        if (committedText.length() > 0) {
+            resultView.setText(committedText.toString());
         } else {
-            initModel();
+            resultView.setText("Tap 'Start Speaking' when ready.\n(Auto-saves locally. Tap text to COPY.)");
         }
-    }
 
-    private void initModel() {
-        StorageService.unpack(this, "model-en-us", "model",
-                (model) -> {
-                    this.model = model;
-                    micButton.setEnabled(true);
-                    micButton.setText("Start Speaking");
-                },
-                (exception) -> setErrorState("Model error: " + exception.getMessage()));
-    }
-
-    private void toggleMic() {
-        if (speechService != null) {
-            speechService.stop();
-            speechService = null;
-            currentPartial = "";
-            micButton.setText("Start Speaking");
-            updateDisplay();
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, PERM_REQ);
         } else {
-            if (model == null) return;
+            setupMoonshine();
+        }
+
+        micButton.setOnClickListener(v -> toggleListening());
+    }
+
+    private void setupMoonshine() {
+        mic = new MicTranscriber(this)
+            .onText(text -> runOnUiThread(() -> {
+                String live = cleanText(text);
+                String base = committedText.toString();
+                resultView.setText(base.isEmpty() ? "[" + live + "...]" : base + "\n[" + live + "...]");
+            }))
+            .onLine(line -> runOnUiThread(() -> {
+                String clean = cleanText(line.text);
+                if (!clean.isEmpty()) {
+                    if (committedText.length() > 0) committedText.append(" ");
+                    committedText.append(clean);
+                    saveDraft();
+                }
+                resultView.setText(committedText.toString());
+            }));
+
+        worker.execute(() -> {
             try {
-                Recognizer rec = new Recognizer(model, 16000.0f);
-                speechService = new SpeechService(rec, 16000.0f);
-                speechService.startListening(this);
-                micButton.setText("Stop Speaking (Listening...)");
-            } catch (IOException e) {
-                setErrorState(e.getMessage());
+                mic.load();
+                runOnUiThread(() -> {
+                    micButton.setText("Start Speaking");
+                    micButton.setEnabled(true);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> resultView.setText("Load Error: " + e.getMessage()));
             }
+        });
+    }
+
+    private void toggleListening() {
+        if (isListening) {
+            try {
+                mic.stop();
+                isListening = false;
+                micButton.setText("Start Speaking");
+                resultView.setText(committedText.toString());
+            } catch (Exception ignored) {}
+        } else {
+            worker.execute(() -> {
+                try {
+                    mic.start();
+                    isListening = true;
+                    runOnUiThread(() -> micButton.setText("Stop Speaking"));
+                } catch (Exception e) {
+                    runOnUiThread(() -> resultView.setText("Mic Error: " + e.getMessage()));
+                }
+            });
         }
-    }
-
-    @Override
-    public void onPartialResult(String hypothesis) {
-        try {
-            JSONObject json = new JSONObject(hypothesis);
-            currentPartial = json.optString("partial", "").trim();
-            updateDisplay();
-        } catch (JSONException ignored) {}
-    }
-
-    @Override
-    public void onResult(String hypothesis) {
-        try {
-            JSONObject json = new JSONObject(hypothesis);
-            String text = json.optString("text", "").trim();
-            if (!text.isEmpty()) {
-                String clean = cleanText(text);
-                if (committedText.length() > 0) committedText.append(" ");
-                committedText.append(clean);
-                currentPartial = "";
-                saveDraft();
-                updateDisplay();
-            }
-        } catch (JSONException ignored) {}
-    }
-
-    @Override
-    public void onFinalResult(String hypothesis) {
-        onResult(hypothesis);
     }
 
     private String cleanText(String raw) {
-        String s = raw;
+        if (raw == null) return "";
+        String s = raw.trim();
         s = s.replaceAll("(?i)\\bsinnis\\b", "SELinux");
         s = s.replaceAll("(?i)\\byou dead\\b", "uDED");
         s = s.replaceAll("(?i)\\bturmux\\b", "Termux");
@@ -147,28 +135,11 @@ public class VoskActivity extends Activity implements RecognitionListener {
         return s;
     }
 
-    private void updateDisplay() {
-        runOnUiThread(() -> {
-            StringBuilder sb = new StringBuilder();
-            if (committedText.length() > 0) sb.append(committedText);
-            if (!currentPartial.isEmpty()) {
-                if (sb.length() > 0) sb.append(" ");
-                sb.append("[").append(currentPartial).append("...]");
-            }
-            if (sb.length() == 0) {
-                resultView.setText("Tap 'Start Speaking' and talk.\n\n(Auto-saves locally. Tap this box anytime to COPY).");
-            } else {
-                resultView.setText(sb.toString());
-            }
-        });
-    }
-
     private void copyToClipboard() {
         String text = committedText.toString().trim();
         if (text.isEmpty()) return;
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        ClipData clip = ClipData.newPlainText("VoiceVault", text);
-        clipboard.setPrimaryClip(clip);
+        clipboard.setPrimaryClip(ClipData.newPlainText("VoiceVault", text));
         Toast.makeText(this, "Copied to clipboard!", Toast.LENGTH_SHORT).show();
     }
 
@@ -188,29 +159,20 @@ public class VoskActivity extends Activity implements RecognitionListener {
         } catch (IOException ignored) {}
     }
 
-    private void setErrorState(String message) {
-        runOnUiThread(() -> resultView.setText("Error: " + message));
-    }
-
-    @Override public void onError(Exception e) { setErrorState(e.getMessage()); }
-    @Override public void onTimeout() {}
-
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (speechService != null) {
-            speechService.stop();
-            speechService.shutdown();
-        }
+        try { if (mic != null) mic.stop(); } catch (Exception ignored) {}
+        worker.shutdown();
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == PERMISSIONS_REQUEST_RECORD_AUDIO && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            initModel();
+        if (requestCode == PERM_REQ && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            setupMoonshine();
         } else {
             finish();
         }
     }
-                    }
+}
