@@ -290,4 +290,4 @@ public class VoskActivity extends Activity {
             finish();
         }
     }
-                 }
+}
