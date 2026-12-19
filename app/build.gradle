@@ -4,14 +4,20 @@ plugins {
 
 android {
     namespace 'org.vosk.demo'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "org.vosk.demo"
         minSdk 26
-        targetSdk 34
+        targetSdk 36
         versionCode 1
         versionName "1.0"
+    }
+
+    packaging {
+        jniLibs {
+            pickFirsts += ['**/libc++_shared.so']
+        }
     }
 
     compileOptions {
@@ -23,5 +29,7 @@ android {
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.9.0'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
     implementation 'ai.moonshine:moonshine-voice:0.1.6'
 }
