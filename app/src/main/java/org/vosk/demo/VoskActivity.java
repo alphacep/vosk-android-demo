@@ -330,6 +330,14 @@ public class VoskActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("History (" + logsArray.length() + ")").setItems(items, (d, idx) -> showLogActions(idx))
             .setNegativeButton("Wipe All", (d, w) -> { logsArray = new JSONArray(); writeFile(logsFile, "[]"); updateHistoryBtn(); })
+            .setPositiveButton("Close", null).show();
+    }
+
+    private void showLogActions(int idx) {
+        JSONObject o = logsArray.optJSONObject(idx); if (o == null) return;
+        String full = o.optString("text", "");
+        new AlertDialog.Builder(this).setMessage(full)
+            .setNegativeButton("Wipe All", (d, w) -> { logsArray = new JSONArray(); writeFile(logsFile, "[]"); updateHistoryBtn(); })
             .setPositiveButton("Copy", (d, w) -> copyText(full, "Copied!"))
             .setNeutralButton("Share", (d, w) -> shareText(full))
             .setNegativeButton("Delete", (d, w) -> {
