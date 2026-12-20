@@ -24,6 +24,32 @@ import java.util.concurrent.*;
 import java.util.zip.*;
 
 public class VoskActivity extends Activity {
+    public interface EngineListener {
+        void onStateChanged(boolean isListening);
+        void onPartialText(String liveText);
+    }
+
+    private static VoskActivity instance;
+    private static EngineListener engineListener;
+
+    public static boolean isRecording() {
+        return instance != null && instance.isListening;
+    }
+
+    public static void setEngineListener(EngineListener l) {
+        engineListener = l;
+        if (engineListener != null && instance != null) {
+            engineListener.onStateChanged(instance.isListening);
+        }
+    }
+
+    public static void triggerGlobalToggle(Context ctx) {
+        if (instance != null) {
+            instance.runOnUiThread(() -> instance.toggleListening());
+        } else {
+            Toast.makeText(ctx, "Open VoiceVault first", Toast.LENGTH_SHORT).show();
+        }
+    }
     private static final int PERM_REQ = 1;
     private static final int OVERLAY_REQ = 2;
 
