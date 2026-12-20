@@ -27,6 +27,33 @@ public class VoskActivity extends Activity {
     private static final int PERM_REQ = 1;
     private static final int OVERLAY_REQ = 2;
 
+    public interface EngineListener {
+        void onStateChanged(boolean isListening);
+        void onPartialText(String liveText);
+    }
+
+    private static VoskActivity instance;
+    private static EngineListener engineListener;
+
+    public static boolean isRecording() {
+        return instance != null && instance.isListening;
+    }
+
+    public static void setEngineListener(EngineListener l) {
+        engineListener = l;
+        if (engineListener != null && instance != null) {
+            engineListener.onStateChanged(instance.isListening);
+        }
+    }
+
+    public static void triggerGlobalToggle(Context ctx) {
+        if (instance != null) {
+            instance.runOnUiThread(() -> instance.toggleListening());
+        } else {
+            Toast.makeText(ctx, "Open VoiceVault once to initialize engine", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private static final String[] LANG_NAMES = {
         "English (Moonshine • High Accuracy ~245 MB)",
         "Hindi / हिन्दी (Vosk • ~42 MB)",
@@ -62,6 +89,7 @@ public class VoskActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        instance = this;
         setContentView(R.layout.main);
         prefs = getSharedPreferences("vv_prefs", MODE_PRIVATE);
         draftFile = new File(getFilesDir(), "voicevault_draft.txt");
@@ -104,7 +132,7 @@ public class VoskActivity extends Activity {
 
     private void toggleFloatingMic() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Enable 'Draw over other apps' for Floating Mic", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Enable 'Display over other apps' for Floating Mic", Toast.LENGTH_LONG).show();
             Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
             startActivityForResult(intent, OVERLAY_REQ);
         } else {
@@ -208,6 +236,7 @@ public class VoskActivity extends Activity {
 
     private void stopEngines() {
         isListening = false;
+        if (engineListener != null) engineListener.onStateChanged(false);
         try { if (moonshineMic != null) moonshineMic.stop(); } catch (Exception ignored) {}
         try { if (voskService != null) { voskService.stop(); voskService.shutdown(); voskService = null; } } catch (Exception ignored) {}
     }
@@ -276,13 +305,23 @@ public class VoskActivity extends Activity {
         } finally { conn.disconnect(); }
     }
 
-    private void toggleListening() {
+    public void toggleListening() {
         if (activeLang.isEmpty()) { showLanguageMenu(true); return; }
-        if (isListening) { stopEngines(); micButton.setText("Start Speaking (" + activeLang.toUpperCase() + ")"); updateDisplay(); return; }
+        if (isListening) {
+            stopEngines();
+            micButton.setText("Start Speaking (" + activeLang.toUpperCase() + ")");
+            copyText(committedText.toString().trim(), "Copied to clipboard!");
+            updateDisplay();
+            return;
+        }
         if (activeLang.equals("en")) {
             worker.execute(() -> {
-                try { moonshineMic.start(); isListening = true; runOnUiThread(() -> micButton.setText("Stop Speaking (EN)")); }
-                catch (Exception e) { runOnUiThread(() -> resultView.setText("Mic Error: " + e.getMessage())); }
+                try {
+                    moonshineMic.start();
+                    isListening = true;
+                    if (engineListener != null) engineListener.onStateChanged(true);
+                    runOnUiThread(() -> micButton.setText("Stop Speaking (EN)"));
+                } catch (Exception e) { runOnUiThread(() -> resultView.setText("Mic Error: " + e.getMessage())); }
             });
         } else {
             try {
@@ -294,28 +333,32 @@ public class VoskActivity extends Activity {
                     @Override public void onError(Exception e) { runOnUiThread(() -> resultView.setText("Vosk Error: " + e.getMessage())); }
                     @Override public void onTimeout() {}
                 });
-                isListening = true; micButton.setText("Stop Speaking (" + activeLang.toUpperCase() + ")");
+                isListening = true;
+                if (engineListener != null) engineListener.onStateChanged(true);
+                micButton.setText("Stop Speaking (" + activeLang.toUpperCase() + ")");
             } catch (Exception e) { resultView.setText("Mic Error: " + e.getMessage()); }
         }
     }
 
-    private void showLivePartial(String live) { String b = committedText.toString(); resultView.setText(b.isEmpty() ? "[" + live + "...]" : b + "\n[" + live + "...]"); }
+    private void showLivePartial(String live) {
+        String b = committedText.toString();
+        resultView.setText(b.isEmpty() ? "[" + live + "...]" : b + "\n[" + live + "...]");
+        if (engineListener != null) engineListener.onPartialText(live);
+    }
 
     private void appendCommitted(String raw) {
         if (raw == null) return;
         String lower = raw.trim().toLowerCase();
 
-        // Spoken Backspace (Delete Last Word)
         if (lower.matches(".*\\b(backspace|delete word|undo word)\\b.*")) {
             String cur = committedText.toString().trim();
             int lastSpace = cur.lastIndexOf(" ");
             committedText.setLength(0);
             if (lastSpace > 0) committedText.append(cur.substring(0, lastSpace));
             writeFile(draftFile, committedText.toString()); updateDisplay();
-            Toast.makeText(this, "⌫ Backspace (word deleted)", Toast.LENGTH_SHORT).show(); return;
+            Toast.makeText(this, "⌫ Backspace", Toast.LENGTH_SHORT).show(); return;
         }
 
-        // Spoken Undo/Delete Sentence
         if (lower.matches(".*\\b(undo last|delete last|erase last)\\b.*")) {
             String cur = committedText.toString().trim();
             int cut = Math.max(cur.lastIndexOf(". "), cur.lastIndexOf("\n"));
@@ -337,7 +380,6 @@ public class VoskActivity extends Activity {
         keys.sort((a, b) -> b.length() - a.length());
         for (String k : keys) s = s.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(k) + "\\b", java.util.regex.Matcher.quoteReplacement(macrosObj.optString(k)));
         
-        // Comma / Karma / Calmer phonetic collapse
         s = s.replaceAll("(?i)\\b(comma|karma|carma|calmer|coma)\\b", ",")
             .replaceAll("(?i)\\b(period|full stop)\\b", ".")
             .replaceAll("(?i)\\b(question mark)\\b", "?")
@@ -398,7 +440,7 @@ public class VoskActivity extends Activity {
     private void deleteRecursive(File f) { if (f == null || !f.exists()) return; if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } f.delete(); }
     private void deleteDirContents(File d) { if (d != null && d.exists()) { File[] k = d.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } }
 
-    @Override public void onDestroy() { super.onDestroy(); stopEngines(); worker.shutdown(); }
+    @Override public void onDestroy() { super.onDestroy(); instance = null; stopEngines(); worker.shutdown(); }
     @Override public void onRequestPermissionsResult(int req, @NonNull String[] p, @NonNull int[] g) {
         super.onRequestPermissionsResult(req, p, g);
         if (req == PERM_REQ && g.length > 0 && g[0] == PackageManager.PERMISSION_GRANTED) bootOrPickLanguage(); else finish();
