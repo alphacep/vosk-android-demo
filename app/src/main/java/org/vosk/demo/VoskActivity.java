@@ -45,14 +45,15 @@ public class VoskActivity extends Activity {
     private Model voskModel;
     private SpeechService voskService;
     private TextView resultView;
-    private Button micButton, saveClearBtn, historyBtn, langBtn;
+    private Button micButton, saveClearBtn, historyBtn, langBtn, macroBtn, shareBtn;
     private volatile boolean isListening = false;
     private String activeLang = "";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final StringBuilder committedText = new StringBuilder();
-    private File draftFile, logsFile, voskRootDir;
+    private File draftFile, logsFile, macrosFile, voskRootDir;
     private SharedPreferences prefs;
     private JSONArray logsArray = new JSONArray();
+    private JSONObject macrosObj = new JSONObject();
 
     @Override
     public void onCreate(Bundle state) {
@@ -61,25 +62,32 @@ public class VoskActivity extends Activity {
         prefs = getSharedPreferences("vv_prefs", MODE_PRIVATE);
         draftFile = new File(getFilesDir(), "voicevault_draft.txt");
         logsFile = new File(getFilesDir(), "voicevault_logs.json");
+        macrosFile = new File(getFilesDir(), "voicevault_macros.json");
         voskRootDir = new File(getFilesDir(), "vosk_models");
         committedText.append(readFile(draftFile));
         try { logsArray = new JSONArray(readFile(logsFile)); } catch (Exception e) { logsArray = new JSONArray(); }
+        loadMacros();
 
         resultView = findViewById(R.id.result_text);
         micButton = findViewById(R.id.recognize_mic);
         saveClearBtn = findViewById(R.id.recognize_file);
         historyBtn = findViewById(R.id.pause);
 
-        langBtn = new Button(this);
-        langBtn.setText("Language: Select...");
-        langBtn.setOnClickListener(v -> showLanguageMenu(false));
-        if (micButton.getParent() instanceof ViewGroup) ((ViewGroup) micButton.getParent()).addView(langBtn, 0);
+        langBtn = new Button(this); langBtn.setText("Lang: ..."); langBtn.setOnClickListener(v -> showLanguageMenu(false));
+        macroBtn = new Button(this); macroBtn.setText("Macros"); macroBtn.setOnClickListener(v -> showMacrosDialog());
+        shareBtn = new Button(this); shareBtn.setText("Share"); shareBtn.setOnClickListener(v -> shareText(committedText.toString().trim()));
 
-        micButton.setText("Select a language first...");
-        micButton.setEnabled(false);
+        if (micButton.getParent() instanceof ViewGroup) {
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            topRow.addView(langBtn, lp); topRow.addView(macroBtn, lp); topRow.addView(shareBtn, lp);
+            ((ViewGroup) micButton.getParent()).addView(topRow, 0);
+        }
+
+        micButton.setText("Select a language first..."); micButton.setEnabled(false);
         if (saveClearBtn != null) { saveClearBtn.setEnabled(true); saveClearBtn.setText("Save & Clear"); saveClearBtn.setOnClickListener(v -> saveAndClear()); }
         if (historyBtn != null) { historyBtn.setEnabled(true); updateHistoryBtn(); historyBtn.setOnClickListener(v -> showHistoryDialog()); }
-
         resultView.setOnClickListener(v -> copyText(committedText.toString().trim(), "Copied draft!"));
         updateDisplay();
         micButton.setOnClickListener(v -> toggleListening());
@@ -87,6 +95,48 @@ public class VoskActivity extends Activity {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, PERM_REQ);
         } else bootOrPickLanguage();
+    }
+
+    private void loadMacros() {
+        try { macrosObj = new JSONObject(readFile(macrosFile)); } catch (Exception e) { macrosObj = new JSONObject(); }
+        if (macrosObj.length() == 0) {
+            try {
+                macrosObj.put("sinnis", "SELinux"); macrosObj.put("you dead", "uDED");
+                macrosObj.put("turmux", "Termux"); macrosObj.put("rupee sign", "₹"); macrosObj.put("arrow right", "->");
+                writeFile(macrosFile, macrosObj.toString());
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void showMacrosDialog() {
+        List<String> keys = new ArrayList<>();
+        Iterator<String> it = macrosObj.keys();
+        while (it.hasNext()) keys.add(it.next());
+        String[] items = new String[keys.size()];
+        for (int i = 0; i < keys.size(); i++) items[i] = keys.get(i) + "  ->  " + macrosObj.optString(keys.get(i));
+        new AlertDialog.Builder(this).setTitle("Custom Macros (" + keys.size() + ")")
+            .setItems(items, (d, idx) -> {
+                String k = keys.get(idx);
+                new AlertDialog.Builder(this).setMessage("Delete macro '" + k + "'?")
+                    .setPositiveButton("Delete", (d2, w) -> { macrosObj.remove(k); writeFile(macrosFile, macrosObj.toString()); showMacrosDialog(); })
+                    .setNegativeButton("Cancel", null).show();
+            })
+            .setPositiveButton("+ Add Macro", (d, w) -> showAddMacroDialog())
+            .setNegativeButton("Close", null).show();
+    }
+
+    private void showAddMacroDialog() {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(40, 20, 40, 10);
+        EditText inFrom = new EditText(this); inFrom.setHint("Spoken phrase (e.g. my email)");
+        EditText inTo = new EditText(this); inTo.setHint("Replace with (e.g. dev@site.com)");
+        box.addView(inFrom); box.addView(inTo);
+        new AlertDialog.Builder(this).setTitle("New Voice Macro").setView(box)
+            .setPositiveButton("Save", (d, w) -> {
+                String f = inFrom.getText().toString().trim().toLowerCase(), t = inTo.getText().toString();
+                if (!f.isEmpty() && !t.isEmpty()) {
+                    try { macrosObj.put(f, t); writeFile(macrosFile, macrosObj.toString()); Toast.makeText(this, "Saved macro!", Toast.LENGTH_SHORT).show(); } catch (Exception ignored) {}
+                }
+            }).setNegativeButton("Cancel", null).show();
     }
 
     private void bootOrPickLanguage() {
@@ -112,12 +162,10 @@ public class VoskActivity extends Activity {
 
     private void showAccuracyWarning(int idx) {
         String code = LANG_CODES[idx];
-        new AlertDialog.Builder(this)
-            .setTitle("Accuracy Warning")
+        new AlertDialog.Builder(this).setTitle("Accuracy Warning")
             .setMessage("Warning: Choosing " + LANG_NAMES[idx] + " disables Moonshine and switches to lightweight Vosk, which has much lower accuracy than Moonshine English.\n\nDownload and install " + code.toUpperCase() + " now?")
             .setPositiveButton("Install & Switch", (d, w) -> { prefs.edit().putString("selected_lang", code).apply(); initLanguage(code); })
-            .setNegativeButton("Back", (d, w) -> showLanguageMenu(activeLang.isEmpty()))
-            .show();
+            .setNegativeButton("Back", (d, w) -> showLanguageMenu(activeLang.isEmpty())).show();
     }
 
     private void showDeleteModelsDialog() {
@@ -129,16 +177,13 @@ public class VoskActivity extends Activity {
                     File[] files = getFilesDir().listFiles();
                     if (files != null) for (File f : files) {
                         String n = f.getName();
-                        if (!n.equals("voicevault_draft.txt") && !n.equals("voicevault_logs.json") && !n.equals("vosk_models")) deleteRecursive(f);
+                        if (!n.startsWith("voicevault_") && !n.equals("vosk_models")) deleteRecursive(f);
                     }
                     Toast.makeText(this, "Moonshine English deleted!", Toast.LENGTH_SHORT).show();
-                } else {
-                    deleteRecursive(voskRootDir);
-                    Toast.makeText(this, "Vosk models deleted!", Toast.LENGTH_SHORT).show();
-                }
+                } else { deleteRecursive(voskRootDir); Toast.makeText(this, "Vosk models deleted!", Toast.LENGTH_SHORT).show(); }
                 if ((activeLang.equals("en") && which == 0) || (!activeLang.equals("en") && which == 1)) {
                     prefs.edit().remove("selected_lang").apply(); activeLang = "";
-                    langBtn.setText("Language: Select..."); micButton.setEnabled(false); micButton.setText("Select a language first...");
+                    langBtn.setText("Lang: ..."); micButton.setEnabled(false); micButton.setText("Select a language first...");
                 }
             }).setNegativeButton("Close", null).show();
     }
@@ -151,45 +196,29 @@ public class VoskActivity extends Activity {
 
     private void initLanguage(String code) {
         if (code.equals("en")) {
-            stopEngines(); activeLang = "en";
-            langBtn.setText("Language: EN (Moonshine) [Switch]");
+            stopEngines(); activeLang = "en"; langBtn.setText("Lang: EN");
             micButton.setEnabled(false); micButton.setText("Loading Moonshine English...");
-            moonshineMic = new MicTranscriber(this)
-                .onText(t -> runOnUiThread(() -> showLivePartial(cleanText(t))))
-                .onLine(l -> runOnUiThread(() -> appendCommitted(l.text)));
+            moonshineMic = new MicTranscriber(this).onText(t -> runOnUiThread(() -> showLivePartial(cleanText(t)))).onLine(l -> runOnUiThread(() -> appendCommitted(l.text)));
             worker.execute(() -> {
                 try { moonshineMic.load(); runOnUiThread(() -> { micButton.setText("Start Speaking (EN)"); micButton.setEnabled(true); }); }
                 catch (Exception e) { runOnUiThread(() -> resultView.setText("Moonshine Error: " + e.getMessage())); }
             });
             return;
         }
-        int idx = 1;
-        for (int i = 1; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
-        final String url = VOSK_URLS[idx];
-        final File langDir = new File(voskRootDir, code);
+        int idx = 1; for (int i = 1; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
+        final String url = VOSK_URLS[idx]; final File langDir = new File(voskRootDir, code);
         new Thread(() -> {
             try {
                 File mp = findVoskModelFolder(langDir);
-                if (mp == null) {
-                    runOnUiThread(() -> langBtn.setText("Downloading " + code.toUpperCase() + "... (Current active)"));
-                    downloadAndUnzip(url, langDir, code.toUpperCase());
-                    mp = findVoskModelFolder(langDir);
-                }
+                if (mp == null) { runOnUiThread(() -> langBtn.setText("DL " + code.toUpperCase() + "...")); downloadAndUnzip(url, langDir, code.toUpperCase()); mp = findVoskModelFolder(langDir); }
                 if (mp == null) throw new IOException("Model folder missing");
                 final Model loaded = new Model(mp.getAbsolutePath());
                 runOnUiThread(() -> {
-                    stopEngines(); voskModel = loaded; activeLang = code;
-                    langBtn.setText("Language: " + code.toUpperCase() + " (Vosk) [Switch]");
-                    micButton.setText("Start Speaking (" + code.toUpperCase() + ")");
-                    micButton.setEnabled(true);
+                    stopEngines(); voskModel = loaded; activeLang = code; langBtn.setText("Lang: " + code.toUpperCase());
+                    micButton.setText("Start Speaking (" + code.toUpperCase() + ")"); micButton.setEnabled(true);
                     Toast.makeText(this, code.toUpperCase() + " ready!", Toast.LENGTH_SHORT).show();
                 });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    langBtn.setText("Language: " + (activeLang.isEmpty() ? "Select..." : activeLang.toUpperCase()) + " [Retry]");
-                    Toast.makeText(this, "Download error: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
+            } catch (Exception e) { runOnUiThread(() -> { langBtn.setText("Lang: Retry"); Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show(); }); }
         }).start();
     }
 
@@ -204,8 +233,7 @@ public class VoskActivity extends Activity {
     private void downloadAndUnzip(String urlStr, File destDir, String label) throws IOException {
         deleteRecursive(destDir); destDir.mkdirs();
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setInstanceFollowRedirects(true); conn.setConnectTimeout(15000); conn.setReadTimeout(20000);
-        conn.connect();
+        conn.setInstanceFollowRedirects(true); conn.setConnectTimeout(15000); conn.setReadTimeout(20000); conn.connect();
         long total = conn.getContentLengthLong(), readBytes = 0; int lastPct = -1;
         String destCanon = destDir.getCanonicalPath() + File.separator;
         try (InputStream is = conn.getInputStream(); ZipInputStream zis = new ZipInputStream(is)) {
@@ -221,18 +249,13 @@ public class VoskActivity extends Activity {
                         while ((n = zis.read(buf)) > 0) {
                             fos.write(buf, 0, n); readBytes += n;
                             int pct = total > 0 ? (int) Math.min(100, (readBytes * 100) / total) : -1;
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                final String msg = pct >= 0 ? "Downloading " + label + " " + pct + "% (Mic works)" : "Downloading " + label + " " + (readBytes / (1024 * 1024)) + " MB";
-                                runOnUiThread(() -> langBtn.setText(msg));
-                            }
+                            if (pct != lastPct) { lastPct = pct; final String msg = pct >= 0 ? label + " " + pct + "%" : (readBytes / (1024 * 1024)) + "MB"; runOnUiThread(() -> langBtn.setText(msg)); }
                         }
                     }
                 }
                 zis.closeEntry();
             }
         } finally { conn.disconnect(); }
-        runOnUiThread(() -> langBtn.setText("Unpacking " + label + "..."));
     }
 
     private void toggleListening() {
@@ -259,17 +282,40 @@ public class VoskActivity extends Activity {
     }
 
     private void showLivePartial(String live) { String b = committedText.toString(); resultView.setText(b.isEmpty() ? "[" + live + "...]" : b + "\n[" + live + "...]"); }
-    private void appendCommitted(String raw) { String c = cleanText(raw); if (!c.isEmpty()) { if (committedText.length() > 0) committedText.append(" "); committedText.append(c); writeFile(draftFile, committedText.toString()); } updateDisplay(); }
+
+    private void appendCommitted(String raw) {
+        if (raw != null && raw.trim().toLowerCase().matches("(undo last|delete last)")) {
+            String cur = committedText.toString().trim();
+            int cut = Math.max(cur.lastIndexOf(". "), cur.lastIndexOf("\n"));
+            committedText.setLength(0);
+            if (cut > 0) committedText.append(cur.substring(0, cut + 1).trim());
+            writeFile(draftFile, committedText.toString()); updateDisplay();
+            Toast.makeText(this, "Undid last!", Toast.LENGTH_SHORT).show(); return;
+        }
+        String c = cleanText(raw);
+        if (!c.isEmpty()) { if (committedText.length() > 0 && !c.startsWith("\n")) committedText.append(" "); committedText.append(c); writeFile(draftFile, committedText.toString()); }
+        updateDisplay();
+    }
+
+    private String cleanText(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        List<String> keys = new ArrayList<>(); Iterator<String> it = macrosObj.keys(); while (it.hasNext()) keys.add(it.next());
+        keys.sort((a, b) -> b.length() - a.length());
+        for (String k : keys) s = s.replaceAll("(?i)\\b" + java.util.regex.Pattern.quote(k) + "\\b", java.util.regex.Matcher.quoteReplacement(macrosObj.optString(k)));
+        s = s.replaceAll("(?i)\\bnew line\\b", "\n").replaceAll("(?i)\\bperiod\\b", ".").replaceAll("(?i)\\bcomma\\b", ",")
+            .replaceAll("(?i)\\bquestion mark\\b", "?").replaceAll("(?i)\\bexclamation mark\\b", "!")
+            .replaceAll("(?i)\\b(uh+|um+|erm+)\\b", "").replaceAll(" +([.,?!])", "$1").replaceAll(" +", " ").trim();
+        return s.length() > 0 ? Character.toUpperCase(s.charAt(0)) + s.substring(1) : s;
+    }
 
     private void saveAndClear() {
         String text = committedText.toString().trim();
         if (text.isEmpty()) { Toast.makeText(this, "Nothing to save yet.", Toast.LENGTH_SHORT).show(); return; }
         try {
-            JSONObject entry = new JSONObject().put("ts", System.currentTimeMillis()).put("text", text);
-            JSONArray next = new JSONArray().put(entry);
+            JSONArray next = new JSONArray().put(new JSONObject().put("ts", System.currentTimeMillis()).put("text", text));
             for (int i = 0; i < logsArray.length(); i++) next.put(logsArray.getJSONObject(i));
-            logsArray = next; writeFile(logsFile, logsArray.toString());
-            copyText(text, "Saved to History & Copied!");
+            logsArray = next; writeFile(logsFile, logsArray.toString()); copyText(text, "Saved & Copied!");
             committedText.setLength(0); writeFile(draftFile, ""); updateHistoryBtn(); updateDisplay();
         } catch (Exception e) { Toast.makeText(this, "Save error: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
     }
@@ -279,48 +325,29 @@ public class VoskActivity extends Activity {
         SimpleDateFormat sdf = new SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault());
         String[] items = new String[logsArray.length()];
         for (int i = 0; i < logsArray.length(); i++) {
-            JSONObject o = logsArray.optJSONObject(i);
-            String txt = o != null ? o.optString("text", "") : "";
-            if (txt.length() > 80) txt = txt.substring(0, 80) + "...";
-            items[i] = "[" + (o != null ? sdf.format(new Date(o.optLong("ts"))) : "") + "] " + txt;
+            JSONObject o = logsArray.optJSONObject(i); String txt = o != null ? o.optString("text", "") : "";
+            items[i] = "[" + (o != null ? sdf.format(new Date(o.optLong("ts"))) : "") + "] " + (txt.length() > 70 ? txt.substring(0, 70) + "..." : txt);
         }
         new AlertDialog.Builder(this).setTitle("History (" + logsArray.length() + ")").setItems(items, (d, idx) -> showLogActions(idx))
-            .setNegativeButton("Wipe All", (d, w) -> { logsArray = new JSONArray(); writeFile(logsFile, "[]"); updateHistoryBtn(); Toast.makeText(this, "All logs wiped.", Toast.LENGTH_SHORT).show(); })
-            .setPositiveButton("Close", null).show();
+            .setNegativeButton("Wipe All", (d, w) -> { logsArray = new JSONArray(); writeFile(logsFile, "[]"); updateHistoryBtn(); })
+            .setPositiveButton("Copy", (d, w) -> copyText(full, "Copied!"))
+            .setNeutralButton("Share", (d, w) -> shareText(full))
+            .setNegativeButton("Delete", (d, w) -> {
+                JSONArray next = new JSONArray(); for (int i = 0; i < logsArray.length(); i++) if (i != idx) next.put(logsArray.optJSONObject(i));
+                logsArray = next; writeFile(logsFile, logsArray.toString()); updateHistoryBtn();
+            }).show();
     }
 
-    private void showLogActions(int idx) {
-        JSONObject o = logsArray.optJSONObject(idx); if (o == null) return;
-        String full = o.optString("text", "");
-        new AlertDialog.Builder(this).setMessage(full).setPositiveButton("Copy", (d, w) -> copyText(full, "Copied log!"))
-            .setNegativeButton("Delete", (d, w) -> {
-                JSONArray next = new JSONArray();
-                for (int i = 0; i < logsArray.length(); i++) if (i != idx) next.put(logsArray.optJSONObject(i));
-                logsArray = next; writeFile(logsFile, logsArray.toString()); updateHistoryBtn(); Toast.makeText(this, "Log deleted.", Toast.LENGTH_SHORT).show();
-            }).setNeutralButton("Back", (d, w) -> showHistoryDialog()).show();
+    private void shareText(String text) {
+        if (text.isEmpty()) { Toast.makeText(this, "Nothing to share.", Toast.LENGTH_SHORT).show(); return; }
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(i, "Share via"));
     }
 
     private void updateHistoryBtn() { if (historyBtn != null) historyBtn.setText("History (" + logsArray.length() + ")"); }
-    private void updateDisplay() { resultView.setText(committedText.length() > 0 ? committedText.toString() : "Tap 'Start Speaking' when ready.\n(Auto-saves locally. Tap text to COPY.)"); }
-
-    private String cleanText(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim().replaceAll("(?i)\\bsinnis\\b", "SELinux").replaceAll("(?i)\\byou dead\\b", "uDED")
-            .replaceAll("(?i)\\bturmux\\b", "Termux").replaceAll("(?i)\\brupee sign\\b", "₹").replaceAll("(?i)\\barrow right\\b", "->")
-            .replaceAll("(?i)\\b(uh+|um+|erm+)\\b", "").replaceAll("\\s+", " ").trim();
-        return s.length() > 0 ? Character.toUpperCase(s.charAt(0)) + s.substring(1) : s;
-    }
-
-    private void copyText(String text, String msg) {
-        if (text.isEmpty()) return;
-        ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("VoiceVault", text));
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-    }
-
-    private String readFile(File f) {
-        if (!f.exists()) return "";
-        try (FileInputStream fis = new FileInputStream(f)) { byte[] d = new byte[(int) f.length()]; fis.read(d); return new String(d); } catch (IOException e) { return ""; }
-    }
+    private void updateDisplay() { resultView.setText(committedText.length() > 0 ? committedText.toString() : "Tap 'Start Speaking'. Say 'period', 'new line', 'undo last'."); }
+    private void copyText(String text, String msg) { if (text.isEmpty()) return; ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("VoiceVault", text)); Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
+    private String readFile(File f) { if (!f.exists()) return ""; try (FileInputStream fis = new FileInputStream(f)) { byte[] d = new byte[(int) f.length()]; fis.read(d); return new String(d); } catch (IOException e) { return ""; } }
     private void writeFile(File f, String s) { try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(s.getBytes()); } catch (IOException ignored) {} }
     private void deleteRecursive(File f) { if (f == null || !f.exists()) return; if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } f.delete(); }
     private void deleteDirContents(File d) { if (d != null && d.exists()) { File[] k = d.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } }
