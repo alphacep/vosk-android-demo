@@ -7,22 +7,44 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import androidx.core.app.NotificationCompat;
-import ai.moonshine.voice.MicTranscriber;
 
 public class FloatingMicService extends Service {
     private WindowManager wm;
     private View floatView;
     private TextView micBtn, badge;
-    private MicTranscriber mic;
-    private volatile boolean isListening = false;
-    private final StringBuilder sessionText = new StringBuilder();
+    private int touchSlop;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         startNotification();
         initFloatingPill();
-        initMoonshine();
+
+        // Listen to state changes from the engine
+        VoskActivity.setEngineListener(new VoskActivity.EngineListener() {
+            @Override
+            public void onStateChanged(boolean listening) {
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (micBtn != null) {
+                        micBtn.setBackgroundColor(Color.parseColor(listening ? "#ef4444" : "#1a1e2d"));
+                    }
+                    if (!listening && badge != null) {
+                        badge.setVisibility(View.GONE);
+                    }
+                });
+            }
+
+            @Override
+            public void onPartialText(String live) {
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (badge != null && VoskActivity.isRecording()) {
+                        badge.setVisibility(View.VISIBLE);
+                        badge.setText(live.length() > 20 ? "..." + live.substring(live.length() - 20) : live);
+                    }
+                });
+            }
+        });
     }
 
     private void startNotification() {
@@ -33,7 +55,7 @@ public class FloatingMicService extends Service {
         }
         Notification n = new NotificationCompat.Builder(this, chId)
             .setContentTitle("VoiceVault Floating Mic")
-            .setContentText("Tap overlay pill anywhere to dictate")
+            .setContentText("Tap overlay pill to dictate over any app")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build();
         startForeground(101, n);
@@ -53,52 +75,62 @@ public class FloatingMicService extends Service {
             PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = 20; lp.y = 200;
+        lp.x = 20; lp.y = 250;
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.HORIZONTAL);
         layout.setGravity(Gravity.CENTER_VERTICAL);
-        layout.setPadding(10, 10, 10, 10);
+        layout.setPadding(8, 8, 8, 8);
 
         micBtn = new TextView(this);
         micBtn.setText(" 🎙️ ");
-        micBtn.setTextSize(22);
-        micBtn.setBackgroundColor(Color.parseColor("#1a1e2d"));
-        micBtn.setPadding(20, 20, 20, 20);
+        micBtn.setTextSize(20);
+        micBtn.setBackgroundColor(Color.parseColor(VoskActivity.isRecording() ? "#ef4444" : "#1a1e2d"));
+        micBtn.setPadding(16, 16, 16, 16);
 
         badge = new TextView(this);
-        badge.setTextSize(12);
+        badge.setTextSize(11);
         badge.setTextColor(Color.WHITE);
         badge.setBackgroundColor(Color.parseColor("#090b10"));
-        badge.setPadding(12, 12, 12, 12);
+        badge.setPadding(10, 10, 10, 10);
         badge.setVisibility(View.GONE);
 
         layout.addView(micBtn);
         layout.addView(badge);
         floatView = layout;
 
-        // Draggable Touch Physics
         floatView.setOnTouchListener(new View.OnTouchListener() {
             private int initialX, initialY;
-            private float initialTouchX, initialTouchY;
-            private boolean isClick = false;
+            private float startX, startY;
+            private boolean moved = false;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        initialX = lp.x; initialY = lp.y;
-                        initialTouchX = event.getRawX(); initialTouchY = event.getRawY();
-                        isClick = true;
+                        initialX = lp.x;
+                        initialY = lp.y;
+                        startX = event.getRawX();
+                        startY = event.getRawY();
+                        moved = false;
                         return true;
+
                     case MotionEvent.ACTION_MOVE:
-                        if (Math.abs(event.getRawX() - initialTouchX) > 10 || Math.abs(event.getRawY() - initialTouchY) > 10) isClick = false;
-                        lp.x = initialX + (int) (event.getRawX() - initialTouchX);
-                        lp.y = initialY + (int) (event.getRawY() - initialTouchY);
-                        wm.updateViewLayout(floatView, lp);
+                        float dx = event.getRawX() - startX;
+                        float dy = event.getRawY() - startY;
+                        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
+                            moved = true;
+                            lp.x = initialX + (int) dx;
+                            lp.y = initialY + (int) dy;
+                            wm.updateViewLayout(floatView, lp);
+                        }
                         return true;
+
                     case MotionEvent.ACTION_UP:
-                        if (isClick) toggleListening();
+                        if (!moved) {
+                            // Valid clean tap registered!
+                            VoskActivity.triggerGlobalToggle(FloatingMicService.this);
+                        }
                         return true;
                 }
                 return false;
@@ -108,63 +140,11 @@ public class FloatingMicService extends Service {
         wm.addView(floatView, lp);
     }
 
-    private void initMoonshine() {
-        mic = new MicTranscriber(this)
-            .onText(t -> new Handler(Looper.getMainLooper()).post(() -> {
-                badge.setVisibility(View.VISIBLE);
-                badge.setText(clean(t));
-            }))
-            .onLine(l -> new Handler(Looper.getMainLooper()).post(() -> {
-                String c = clean(l.text);
-                if (!c.isEmpty()) {
-                    if (sessionText.length() > 0) sessionText.append(" ");
-                    sessionText.append(c);
-                }
-            }));
-        new Thread(() -> {
-            try { mic.load(); } catch (Exception ignored) {}
-        }).start();
-    }
-
-    private void toggleListening() {
-        if (isListening) {
-            isListening = false;
-            micBtn.setBackgroundColor(Color.parseColor("#1a1e2d"));
-            badge.setVisibility(View.GONE);
-            try { mic.stop(); } catch (Exception ignored) {}
-            String result = sessionText.toString().trim();
-            if (!result.isEmpty()) {
-                ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                cb.setPrimaryClip(ClipData.newPlainText("VoiceVault", result));
-                Toast.makeText(this, "Copied to Clipboard! Ready to paste.", Toast.LENGTH_SHORT).show();
-            }
-            sessionText.setLength(0);
-        } else {
-            isListening = true;
-            micBtn.setBackgroundColor(Color.parseColor("#ef4444")); // Red when recording
-            sessionText.setLength(0);
-            new Thread(() -> {
-                try { mic.start(); } catch (Exception ignored) {}
-            }).start();
-        }
-    }
-
-    private String clean(String raw) {
-        if (raw == null) return "";
-        return raw.trim()
-            .replaceAll("(?i)\\b(comma|karma|carma|calmer|coma)\\b", ",")
-            .replaceAll("(?i)\\b(period|full stop)\\b", ".")
-            .replaceAll("(?i)\\b(question mark)\\b", "?")
-            .replaceAll("(?i)\\b(new line)\\b", "\n")
-            .replaceAll("(?i)\\b(uh+|um+|erm+)\\b", "")
-            .replaceAll(" +([.,?])", "$1").replaceAll(" +", " ").trim();
-    }
-
     @Override
     public void onDestroy() {
         super.onDestroy();
+        VoskActivity.setEngineListener(null);
         if (floatView != null && wm != null) wm.removeView(floatView);
-        if (mic != null) try { mic.stop(); } catch (Exception ignored) {}
     }
 
     @Override
