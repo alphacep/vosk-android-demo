@@ -9,7 +9,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="VoiceVault">
+        android:label="Xtalk(still undecided)">
         
         <activity
             android:name="org.vosk.demo.VoskActivity"
