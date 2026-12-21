@@ -1,4 +1,4 @@
-herepackage org.vosk.demo;
+package org.vosk.demo;
 
 import android.content.Context;
 import java.io.*;
