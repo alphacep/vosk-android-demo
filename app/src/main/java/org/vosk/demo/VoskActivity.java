@@ -89,6 +89,8 @@ public class VoskActivity extends Activity {
         dictEngine.initAsync(null);
 
         resultView = findViewById(R.id.result_text);
+        resultView.setTextIsSelectable(true);
+
         micButton = findViewById(R.id.recognize_mic);
         saveClearBtn = findViewById(R.id.recognize_file);
         historyBtn = findViewById(R.id.pause);
@@ -359,7 +361,6 @@ public class VoskActivity extends Activity {
         }
         String c = cleanText(raw);
         if (!c.isEmpty()) {
-            // Auto-period on pause if line doesn't already end with punctuation
             if (!c.endsWith(".") && !c.endsWith("?") && !c.endsWith("!") && !c.endsWith(",") && !c.endsWith("\n")) c = c + ".";
             if (committedText.length() > 0 && !c.startsWith("\n")) committedText.append(" ");
             committedText.append(c); writeFile(draftFile, committedText.toString());
@@ -447,7 +448,20 @@ public class VoskActivity extends Activity {
 
     private void updateHistoryBtn() { if (historyBtn != null) historyBtn.setText("History (" + logsArray.length() + ")"); }
     private void updateDisplay() { resultView.setText(committedText.length() > 0 ? committedText.toString() : "Tap 'Start Speaking'. Say 'period', 'comma', 'backspace', 'undo last'."); }
-    private void copyText(String text, String msg) { if (text.isEmpty()) return; ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Xtalk", text)); Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
+
+    private void copyText(String text, String msg) {
+        if (text.isEmpty()) return;
+        ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Xtalk", text));
+        
+        // Auto-insert directly into WhatsApp / Chrome if Accessibility is on
+        boolean inserted = XtalkAccessibilityService.autoInsertText(text);
+        if (inserted) {
+            Toast.makeText(this, "Inserted directly!", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private String readFile(File f) { if (!f.exists()) return ""; try (FileInputStream fis = new FileInputStream(f)) { byte[] d = new byte[(int) f.length()]; fis.read(d); return new String(d); } catch (IOException e) { return ""; } }
     private void writeFile(File f, String s) { try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(s.getBytes()); } catch (IOException ignored) {} }
     private void deleteRecursive(File f) { if (f == null || !f.exists()) return; if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } f.delete(); }
