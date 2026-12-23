@@ -382,15 +382,27 @@ public class VoskActivity extends Activity {
         return s.length() > 0 ? Character.toUpperCase(s.charAt(0)) + s.substring(1) : s;
     }
 
+    private void saveToHistory(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        try {
+            JSONObject entry = new JSONObject().put("ts", System.currentTimeMillis()).put("text", text.trim());
+            JSONArray next = new JSONArray().put(entry);
+            for (int i = 0; i < logsArray.length(); i++) next.put(logsArray.getJSONObject(i));
+            logsArray = next;
+            writeFile(logsFile, logsArray.toString());
+            updateHistoryBtn();
+        } catch (Exception ignored) {}
+    }
+
     private void saveAndClear() {
         String text = committedText.toString().trim();
         if (text.isEmpty()) { Toast.makeText(this, "Nothing to save.", Toast.LENGTH_SHORT).show(); return; }
-        try {
-            JSONArray next = new JSONArray().put(new JSONObject().put("ts", System.currentTimeMillis()).put("text", text));
-            for (int i = 0; i < logsArray.length(); i++) next.put(logsArray.getJSONObject(i));
-            logsArray = next; writeFile(logsFile, logsArray.toString()); copyText(text, "Saved & Copied!");
-            committedText.setLength(0); writeFile(draftFile, ""); updateHistoryBtn(); updateDisplay();
-        } catch (Exception e) { Toast.makeText(this, "Save error: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
+        saveToHistory(text);
+        ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Xtalk", text));
+        committedText.setLength(0);
+        writeFile(draftFile, "");
+        updateDisplay();
+        Toast.makeText(this, "Saved & Copied!", Toast.LENGTH_SHORT).show();
     }
 
     private void showHistoryDialog() {
@@ -456,7 +468,11 @@ public class VoskActivity extends Activity {
         // Auto-insert directly into WhatsApp / Chrome if Accessibility is on
         boolean inserted = XtalkAccessibilityService.autoInsertText(text);
         if (inserted) {
-            Toast.makeText(this, "Inserted directly!", Toast.LENGTH_SHORT).show();
+            saveToHistory(text);
+            committedText.setLength(0);
+            writeFile(draftFile, "");
+            updateDisplay();
+            Toast.makeText(this, "Inserted directly & Saved to History!", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }
