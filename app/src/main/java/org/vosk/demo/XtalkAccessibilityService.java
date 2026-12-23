@@ -23,11 +23,8 @@ public class XtalkAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = instance.getRootInActiveWindow();
         if (root == null) return false;
 
-        // Find whichever text box currently has the user cursor / focus
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (target == null) {
-            target = findFirstEditable(root);
-        }
+        if (target == null) target = findFirstEditable(root);
 
         if (target != null && target.isEditable()) {
             CharSequence current = target.getText();
