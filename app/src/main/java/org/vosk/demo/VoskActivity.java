@@ -46,7 +46,7 @@ public class VoskActivity extends Activity {
     }
 
     private static final String[] LANG_NAMES = {
-        "👑 Ultimate Studio Tier (4GB Neural Engine)",
+        "👑 Ultimate Studio Tier (4GB+ NVIDIA Parakeet)",
         "English (Moonshine • High Accuracy ~245 MB)",
         "Hindi / हिन्दी (Vosk • ~42 MB)", "Spanish / Español (Vosk • ~39 MB)",
         "French / Français (Vosk • ~41 MB)", "German / Deutsch (Vosk • ~45 MB)", "Japanese / 日本語 (Vosk • ~48 MB)"
@@ -63,6 +63,7 @@ public class VoskActivity extends Activity {
     private MicTranscriber moonshineMic;
     private Model voskModel;
     private SpeechService voskService;
+    private StudioEngine studioEngine;
     private TextView resultView;
     private Button micButton, saveClearBtn, historyBtn, langBtn, macroBtn, shareBtn, floatBtn;
     private ProgressBar loaderBar;
@@ -318,13 +319,13 @@ public class VoskActivity extends Activity {
         boolean dev = prefs.getBoolean("dev_override", false);
 
         if (ramGb >= 10.0 || dev) {
-            Toast.makeText(this, dev ? "👑 Creator Mode Active — Loading Studio Base" : "👑 Flagship RAM Verified (" + String.format(Locale.US, "%.1f GB", ramGb) + ")", Toast.LENGTH_LONG).show();
-            prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en");
+            Toast.makeText(this, dev ? "👑 Creator Mode Active — Loading NVIDIA Parakeet" : "👑 Flagship RAM Verified (" + String.format(Locale.US, "%.1f GB", ramGb) + ")", Toast.LENGTH_LONG).show();
+            prefs.edit().putString("selected_lang", "studio").apply(); initLanguage("studio");
             return;
         }
 
         TextView msg = new TextView(this);
-        msg.setText(String.format(Locale.US, "Ultimate Studio Tier (4GB Neural Engine) requires 12 GB+ RAM & active cooling.\n\nDetected: %.1f GB RAM.\nYour device will overheat. Defaulting to Optimized Mobile Engine.", ramGb));
+        msg.setText(String.format(Locale.US, "Ultimate Studio Tier (4GB+ NVIDIA Parakeet) requires 12 GB+ RAM & active cooling.\n\nDetected: %.1f GB RAM.\nYour device will overheat. Defaulting to Optimized Mobile Engine.", ramGb));
         msg.setTextColor(Color.WHITE);
         msg.setPadding(55, 30, 55, 10);
         msg.setTextSize(14);
@@ -347,9 +348,9 @@ public class VoskActivity extends Activity {
         showNeon(darkBuilder().setTitle("🔐 Developer Override").setView(in)
             .setPositiveButton("Unlock", (d, w) -> {
                 if (in.getText().toString().trim().equals("XTALK-888")) {
-                    prefs.edit().putBoolean("dev_override", true).putString("selected_lang", "en").apply();
+                    prefs.edit().putBoolean("dev_override", true).putString("selected_lang", "studio").apply();
                     Toast.makeText(this, "Hello Creator! Developer Mode Unlocked 👑", Toast.LENGTH_LONG).show();
-                    initLanguage("en");
+                    initLanguage("studio");
                 } else Toast.makeText(this, "Invalid Code", Toast.LENGTH_SHORT).show();
             }).setNegativeButton("Cancel", null).create(), "#FFE600");
     }
@@ -364,7 +365,7 @@ public class VoskActivity extends Activity {
 
     private void showDeleteModelsDialog() {
         showNeon(darkBuilder().setTitle("Unload & Delete Models")
-            .setItems(new String[]{"Delete English (Moonshine ~245 MB)", "Delete Other Languages (Vosk)"}, (d, which) -> {
+            .setItems(new String[]{"Delete English (Moonshine ~245 MB)", "Delete Other Languages (Vosk)", "Delete Studio (NVIDIA Parakeet ~2.4 GB)"}, (d, which) -> {
                 setLoadingAnim(true); stopEngines();
                 new Thread(() -> {
                     if (which == 0) {
@@ -372,13 +373,18 @@ public class VoskActivity extends Activity {
                         File[] files = getFilesDir().listFiles();
                         if (files != null) for (File f : files) {
                             String n = f.getName();
-                            if (!n.startsWith("voicevault_") && !n.equals("vosk_models") && !n.equals("words_alpha.txt")) deleteRecursive(f);
+                            if (!n.startsWith("voicevault_") && !n.equals("vosk_models") && !n.equals("words_alpha.txt") && !n.equals("nvidia_parakeet_fp32")) deleteRecursive(f);
                         }
-                    } else deleteRecursive(voskRootDir);
+                    } else if (which == 1) {
+                        deleteRecursive(voskRootDir);
+                    } else {
+                        if (studioEngine != null) studioEngine.deleteModel();
+                        else deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_fp32"));
+                    }
                     runOnUiThread(() -> {
                         setLoadingAnim(false);
-                        Toast.makeText(this, which == 0 ? "Unloaded Moonshine!" : "Deleted Vosk models!", Toast.LENGTH_SHORT).show();
-                        if ((activeLang.equals("en") && which == 0) || (!activeLang.equals("en") && which == 1)) {
+                        Toast.makeText(this, "Deleted model!", Toast.LENGTH_SHORT).show();
+                        if ((activeLang.equals("en") && which == 0) || (activeLang.equals("studio") && which == 2) || (!activeLang.equals("en") && !activeLang.equals("studio") && which == 1)) {
                             prefs.edit().remove("selected_lang").apply(); activeLang = "";
                             langBtn.setText("Lang"); micButton.setEnabled(false); micButton.setText("Select language...");
                         }
@@ -398,6 +404,21 @@ public class VoskActivity extends Activity {
     }
 
     private void initLanguage(String code) {
+        if (code.equals("studio")) {
+            stopEngines(); activeLang = "studio"; langBtn.setText("STUDIO");
+            micButton.setEnabled(false); micButton.setText("Loading NVIDIA Parakeet...");
+            setLoadingAnim(true);
+            if (studioEngine == null) studioEngine = new StudioEngine(this);
+            worker.execute(() -> {
+                try {
+                    studioEngine.init(msg -> runOnUiThread(() -> langBtn.setText(msg)));
+                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("STUDIO"); micButton.setText("Start Speaking (STUDIO)"); micButton.setEnabled(true); });
+                } catch (Exception e) {
+                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("Retry"); resultView.setText("Studio Error: " + e.getMessage()); });
+                }
+            });
+            return;
+        }
         if (code.equals("en")) {
             stopEngines(); activeLang = "en"; langBtn.setText("EN");
             micButton.setEnabled(false); micButton.setText("Loading Moonshine...");
@@ -467,11 +488,20 @@ public class VoskActivity extends Activity {
     public void toggleListening() {
         if (activeLang.isEmpty()) { showLanguageMenu(true); return; }
         if (isListening) {
+            if (activeLang.equals("studio") && studioEngine != null) {
+                String res = studioEngine.stopAndTranscribe();
+                if (!res.isEmpty()) appendCommitted(res);
+            }
             stopEngines(); micButton.setText("Start Speaking (" + activeLang.toUpperCase() + ")");
             copyText(committedText.toString().trim(), "Copied!"); updateDisplay(); return;
         }
         micButton.setTextColor(Color.parseColor("#FF003C"));
-        if (activeLang.equals("en")) {
+        if (activeLang.equals("studio") && studioEngine != null) {
+            studioEngine.startRecording();
+            isListening = true;
+            if (engineListener != null) engineListener.onStateChanged(true);
+            micButton.setText("● REC (STUDIO) - Tap to Stop");
+        } else if (activeLang.equals("en")) {
             worker.execute(() -> {
                 try {
                     moonshineMic.start(); isListening = true;
