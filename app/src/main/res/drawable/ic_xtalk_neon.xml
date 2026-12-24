@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pure AMOLED Black Background -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Outer Neon Cyan Ring -->
+    <path
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="4"
+        android:pathData="M54,10 A44,44 0 1,1 53.9,10 Z" />
+    <!-- Inner Neon Red Accent Arc -->
+    <path
+        android:strokeColor="#FF003C"
+        android:strokeWidth="3"
+        android:pathData="M24,54 A30,30 0 0,1 84,54" />
+    <!-- Glowing Yellow Mic Capsule -->
+    <path
+        android:fillColor="#FFE600"
+        android:pathData="M54,28 C47.4,28 42,33.4 42,40 L42,56 C42,62.6 47.4,68 54,68 C60.6,68 66,62.6 66,56 L66,40 C66,33.4 60.6,28 54,28 Z" />
+    <!-- Neon Green Mic Stand -->
+    <path
+        android:strokeColor="#00FF66"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M34,56 C34,67 43,76 54,76 C65,76 74,67 74,56 M54,76 L54,86 M42,86 L66,86" />
+</vector>
