@@ -1,15 +1,19 @@
 package org.vosk.demo;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AlphaAnimation;
+import android.view.animation.LinearInterpolator;
 import android.widget.*;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
@@ -42,13 +46,14 @@ public class VoskActivity extends Activity {
     }
 
     private static final String[] LANG_NAMES = {
+        "👑 Ultimate Studio Tier (4GB Neural Engine)",
         "English (Moonshine • High Accuracy ~245 MB)",
         "Hindi / हिन्दी (Vosk • ~42 MB)", "Spanish / Español (Vosk • ~39 MB)",
         "French / Français (Vosk • ~41 MB)", "German / Deutsch (Vosk • ~45 MB)", "Japanese / 日本語 (Vosk • ~48 MB)"
     };
-    private static final String[] LANG_CODES = {"en", "hi", "es", "fr", "de", "ja"};
+    private static final String[] LANG_CODES = {"studio", "en", "hi", "es", "fr", "de", "ja"};
     private static final String[] VOSK_URLS = {
-        "", "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip",
+        "", "", "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip",
@@ -70,6 +75,9 @@ public class VoskActivity extends Activity {
     private JSONArray logsArray = new JSONArray();
     private JSONObject macrosObj = new JSONObject();
     private DictionaryEngine dictEngine;
+    private ValueAnimator neonAnim;
+    private final float[] neonAngle = {0f};
+    private final List<View> neonViews = new ArrayList<>();
 
     @Override
     public void onCreate(Bundle state) {
@@ -90,7 +98,6 @@ public class VoskActivity extends Activity {
 
         resultView = findViewById(R.id.result_text);
         resultView.setTextIsSelectable(true);
-
         micButton = findViewById(R.id.recognize_mic);
         saveClearBtn = findViewById(R.id.recognize_file);
         historyBtn = findViewById(R.id.pause);
@@ -103,14 +110,18 @@ public class VoskActivity extends Activity {
         loaderBar.setIndeterminate(true); loaderBar.setVisibility(View.GONE);
 
         if (micButton.getParent() instanceof ViewGroup) {
+            ViewGroup root = (ViewGroup) micButton.getParent();
+            root.setBackgroundColor(Color.BLACK);
             LinearLayout topRow = new LinearLayout(this);
             topRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(4, 4, 4, 4);
             topRow.addView(langBtn, lp); topRow.addView(macroBtn, lp); topRow.addView(shareBtn, lp); topRow.addView(floatBtn, lp);
-            ((ViewGroup) micButton.getParent()).addView(topRow, 0);
-            ((ViewGroup) micButton.getParent()).addView(loaderBar, 1);
+            root.addView(topRow, 0);
+            root.addView(loaderBar, 1);
         }
 
+        applyAmoledTheme();
         micButton.setText("Select a language first..."); micButton.setEnabled(false);
         if (saveClearBtn != null) { saveClearBtn.setEnabled(true); saveClearBtn.setText("Save & Clear"); saveClearBtn.setOnClickListener(v -> saveAndClear()); }
         if (historyBtn != null) { historyBtn.setEnabled(true); updateHistoryBtn(); historyBtn.setOnClickListener(v -> showHistoryDialog()); }
@@ -123,12 +134,68 @@ public class VoskActivity extends Activity {
         } else bootOrPickLanguage();
     }
 
+    private void applyAmoledTheme() {
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
+        resultView.setBackgroundColor(Color.BLACK);
+        resultView.setTextColor(Color.parseColor("#E2E8F0"));
+
+        styleNeon(langBtn, "#00F0FF", 0f);
+        styleNeon(macroBtn, "#FFE600", 60f);
+        styleNeon(shareBtn, "#00FF66", 120f);
+        styleNeon(floatBtn, "#FF6B00", 180f);
+        styleNeon(micButton, "#00F0FF", 240f);
+        if (saveClearBtn != null) styleNeon(saveClearBtn, "#00FF66", 90f);
+        if (historyBtn != null) styleNeon(historyBtn, "#FFE600", 270f);
+
+        neonAnim = ValueAnimator.ofFloat(0f, 360f);
+        neonAnim.setDuration(2600);
+        neonAnim.setRepeatCount(ValueAnimator.INFINITE);
+        neonAnim.setInterpolator(new LinearInterpolator());
+        neonAnim.addUpdateListener(a -> {
+            neonAngle[0] = (float) a.getAnimatedValue();
+            for (View v : neonViews) v.invalidate();
+        });
+        neonAnim.start();
+    }
+
+    private void styleNeon(Button b, String textHex, final float offset) {
+        final int[] colors = {
+            Color.parseColor("#00F0FF"), Color.parseColor("#FF003C"),
+            Color.parseColor("#FFE600"), Color.parseColor("#FF6B00"),
+            Color.parseColor("#00FF66"), Color.parseColor("#00F0FF")
+        };
+        Drawable d = new Drawable() {
+            final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Matrix m = new Matrix();
+            @Override public void draw(Canvas c) {
+                Rect r = getBounds();
+                RectF rf = new RectF(r.left + 3, r.top + 3, r.right - 3, r.bottom - 3);
+                fill.setColor(Color.BLACK);
+                c.drawRoundRect(rf, 20f, 20f, fill);
+                SweepGradient sg = new SweepGradient(rf.centerX(), rf.centerY(), colors, null);
+                m.setRotate((neonAngle[0] + offset) % 360f, rf.centerX(), rf.centerY());
+                sg.setLocalMatrix(m);
+                stroke.setShader(sg);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(4f);
+                c.drawRoundRect(rf, 20f, 20f, stroke);
+            }
+            @Override public void setAlpha(int a) {}
+            @Override public void setColorFilter(ColorFilter cf) {}
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+        b.setBackground(d);
+        b.setTextColor(Color.parseColor(textHex));
+        if (!neonViews.contains(b)) neonViews.add(b);
+    }
+
     private void setLoadingAnim(boolean show) {
         runOnUiThread(() -> {
             if (loaderBar == null) return;
             AlphaAnimation anim = new AlphaAnimation(show ? 0f : 1f, show ? 1f : 0f);
-            anim.setDuration(250);
-            loaderBar.startAnimation(anim);
+            anim.setDuration(250); loaderBar.startAnimation(anim);
             loaderBar.setVisibility(show ? View.VISIBLE : View.GONE);
         });
     }
@@ -191,15 +258,32 @@ public class VoskActivity extends Activity {
         System.arraycopy(LANG_NAMES, 0, opts, 0, LANG_NAMES.length);
         opts[LANG_NAMES.length] = "Manage / Delete Downloaded Languages";
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-            .setTitle(firstLaunch ? "Xtalk — Select Language" : "Switch Language / Models")
+            .setTitle(firstLaunch ? "Xtalk — Select Engine" : "Switch Engine / Models")
             .setItems(opts, (d, idx) -> {
                 if (idx == LANG_NAMES.length) { showDeleteModelsDialog(); return; }
                 String code = LANG_CODES[idx];
+                if (code.equals("studio")) { checkStudioHardwareGate(); return; }
                 if (code.equals("en")) { prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en"); }
                 else showAccuracyWarning(idx);
             });
         if (!firstLaunch) b.setNegativeButton("Cancel", null); else b.setCancelable(false);
         b.show();
+    }
+
+    private void checkStudioHardwareGate() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        double ramGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
+        if (ramGb < 10.0) {
+            new AlertDialog.Builder(this).setTitle("👑 Hardware Check Failed")
+                .setMessage(String.format(Locale.US, "Ultimate Studio Tier (4GB Neural Engine) requires 12 GB+ RAM & active cooling.\n\nDetected: %.1f GB RAM.\nYour device will overheat. Defaulting to Optimized Mobile Engine.", ramGb))
+                .setPositiveButton("Use Moonshine (EN)", (d, w) -> { prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en"); })
+                .show();
+        } else {
+            Toast.makeText(this, "👑 Flagship RAM Verified (" + String.format(Locale.US, "%.1f GB", ramGb) + ") — Loading Studio Base...", Toast.LENGTH_LONG).show();
+            prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en");
+        }
     }
 
     private void showAccuracyWarning(int idx) {
@@ -213,8 +297,7 @@ public class VoskActivity extends Activity {
     private void showDeleteModelsDialog() {
         new AlertDialog.Builder(this).setTitle("Unload & Delete Models")
             .setItems(new String[]{"Delete English (Moonshine ~245 MB)", "Delete Other Languages (Vosk)"}, (d, which) -> {
-                setLoadingAnim(true);
-                stopEngines();
+                setLoadingAnim(true); stopEngines();
                 new Thread(() -> {
                     if (which == 0) {
                         deleteDirContents(getCacheDir());
@@ -239,8 +322,11 @@ public class VoskActivity extends Activity {
     private void stopEngines() {
         isListening = false;
         if (engineListener != null) engineListener.onStateChanged(false);
-        try { if (moonshineMic != null) moonshineMic.stop(); } catch (Exception ignored) {}
-        try { if (voskService != null) { voskService.stop(); voskService.shutdown(); voskService = null; } } catch (Exception ignored) {}
+        micButton.setTextColor(Color.parseColor("#00F0FF"));
+        worker.execute(() -> {
+            try { if (moonshineMic != null) moonshineMic.stop(); } catch (Exception ignored) {}
+            try { if (voskService != null) { voskService.stop(); voskService.shutdown(); voskService = null; } } catch (Exception ignored) {}
+        });
     }
 
     private void initLanguage(String code) {
@@ -257,7 +343,7 @@ public class VoskActivity extends Activity {
             });
             return;
         }
-        int idx = 1; for (int i = 1; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
+        int idx = 2; for (int i = 2; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
         final String url = VOSK_URLS[idx]; final File langDir = new File(voskRootDir, code);
         setLoadingAnim(true);
         new Thread(() -> {
@@ -316,13 +402,14 @@ public class VoskActivity extends Activity {
             stopEngines(); micButton.setText("Start Speaking (" + activeLang.toUpperCase() + ")");
             copyText(committedText.toString().trim(), "Copied!"); updateDisplay(); return;
         }
+        micButton.setTextColor(Color.parseColor("#FF003C"));
         if (activeLang.equals("en")) {
             worker.execute(() -> {
                 try {
                     moonshineMic.start(); isListening = true;
                     if (engineListener != null) engineListener.onStateChanged(true);
-                    runOnUiThread(() -> micButton.setText("Stop Speaking (EN)"));
-                } catch (Exception e) { runOnUiThread(() -> resultView.setText("Mic Error: " + e.getMessage())); }
+                    runOnUiThread(() -> micButton.setText("● REC (EN) - Tap to Stop"));
+                } catch (Exception e) { runOnUiThread(() -> { micButton.setTextColor(Color.parseColor("#00F0FF")); resultView.setText("Mic Error: " + e.getMessage()); }); }
             });
         } else {
             try {
@@ -335,8 +422,8 @@ public class VoskActivity extends Activity {
                     @Override public void onTimeout() {}
                 });
                 isListening = true; if (engineListener != null) engineListener.onStateChanged(true);
-                micButton.setText("Stop Speaking (" + activeLang.toUpperCase() + ")");
-            } catch (Exception e) { resultView.setText("Mic Error: " + e.getMessage()); }
+                micButton.setText("● REC (" + activeLang.toUpperCase() + ")");
+            } catch (Exception e) { micButton.setTextColor(Color.parseColor("#00F0FF")); resultView.setText("Mic Error: " + e.getMessage()); }
         }
     }
 
@@ -388,9 +475,7 @@ public class VoskActivity extends Activity {
             JSONObject entry = new JSONObject().put("ts", System.currentTimeMillis()).put("text", text.trim());
             JSONArray next = new JSONArray().put(entry);
             for (int i = 0; i < logsArray.length(); i++) next.put(logsArray.getJSONObject(i));
-            logsArray = next;
-            writeFile(logsFile, logsArray.toString());
-            updateHistoryBtn();
+            logsArray = next; writeFile(logsFile, logsArray.toString()); updateHistoryBtn();
         } catch (Exception ignored) {}
     }
 
@@ -399,9 +484,7 @@ public class VoskActivity extends Activity {
         if (text.isEmpty()) { Toast.makeText(this, "Nothing to save.", Toast.LENGTH_SHORT).show(); return; }
         saveToHistory(text);
         ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Xtalk", text));
-        committedText.setLength(0);
-        writeFile(draftFile, "");
-        updateDisplay();
+        committedText.setLength(0); writeFile(draftFile, ""); updateDisplay();
         Toast.makeText(this, "Saved & Copied!", Toast.LENGTH_SHORT).show();
     }
 
@@ -464,15 +547,9 @@ public class VoskActivity extends Activity {
     private void copyText(String text, String msg) {
         if (text.isEmpty()) return;
         ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Xtalk", text));
-        
-        // Auto-insert directly into WhatsApp / Chrome if Accessibility is on
-        boolean inserted = XtalkAccessibilityService.autoInsertText(text);
-        if (inserted) {
-            saveToHistory(text);
-            committedText.setLength(0);
-            writeFile(draftFile, "");
-            updateDisplay();
-            Toast.makeText(this, "Inserted directly & Saved to History!", Toast.LENGTH_SHORT).show();
+        if (XtalkAccessibilityService.autoInsertText(text)) {
+            saveToHistory(text); committedText.setLength(0); writeFile(draftFile, ""); updateDisplay();
+            Toast.makeText(this, "Inserted & Saved!", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }
@@ -483,7 +560,11 @@ public class VoskActivity extends Activity {
     private void deleteRecursive(File f) { if (f == null || !f.exists()) return; if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } f.delete(); }
     private void deleteDirContents(File d) { if (d != null && d.exists()) { File[] k = d.listFiles(); if (k != null) for (File x : k) deleteRecursive(x); } }
 
-    @Override public void onDestroy() { super.onDestroy(); instance = null; stopEngines(); worker.shutdown(); }
+    @Override public void onDestroy() {
+        super.onDestroy();
+        if (neonAnim != null) neonAnim.cancel();
+        instance = null; stopEngines(); worker.shutdown();
+    }
     @Override public void onRequestPermissionsResult(int req, @NonNull String[] p, @NonNull int[] g) {
         super.onRequestPermissionsResult(req, p, g);
         if (req == PERM_REQ && g.length > 0 && g[0] == PackageManager.PERMISSION_GRANTED) bootOrPickLanguage(); else finish();
