@@ -30,7 +30,8 @@ class StudioEngine(private val ctx: Context) {
 
     fun init(tier: String, onProgress: ProgressCb) {
         if (recognizer != null && activeTier == tier) return
-        recognizer?.release(); recognizer = null
+        recognizer?.release()
+        recognizer = null
 
         val isInt8 = (tier == "legendary")
         val dir = if (isInt8) legDir else ultDir
@@ -64,7 +65,7 @@ class StudioEngine(private val ctx: Context) {
                 numThreads = 4
             )
         )
-        recognizer = OfflineRecognizer(config = config)
+        recognizer = OfflineRecognizer(assetManager = null, config = config)
         activeTier = tier
     }
 
