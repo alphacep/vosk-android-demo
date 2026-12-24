@@ -1,6 +1,7 @@
 package org.vosk.demo;
 
 import android.accessibilityservice.AccessibilityService;
+import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -14,10 +15,14 @@ public class XtalkAccessibilityService extends AccessibilityService {
         if (instance == null || text == null || text.isEmpty()) return false;
         AccessibilityNodeInfo root = instance.getRootInActiveWindow();
         if (root == null) return false;
+
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (target == null) target = findFirstEditable(root);
         if (target != null && target.isEditable()) {
-            return target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true;
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         }
         return false;
     }
