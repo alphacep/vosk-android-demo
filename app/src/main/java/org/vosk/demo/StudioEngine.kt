@@ -1,4 +1,4 @@
-herepackage org.vosk.demo
+package org.vosk.demo
 
 import android.annotation.SuppressLint
 import android.content.Context
