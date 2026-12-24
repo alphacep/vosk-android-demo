@@ -21,10 +21,9 @@ android {
         versionName "1.0"
     }
 
-    packaging {
-        jniLibs {
-            pickFirsts += ['**/libc++_shared.so', '**/libonnxruntime.so']
-        }
+    packagingOptions {
+        pickFirst '**/libc++_shared.so'
+        pickFirst '**/libonnxruntime.so'
     }
 
     compileOptions {
