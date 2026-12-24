@@ -1,11 +1,13 @@
 package org.vosk.demo;
 
+import android.animation.ValueAnimator;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.*;
 import android.view.*;
+import android.view.animation.LinearInterpolator;
 import android.widget.*;
 import androidx.core.app.NotificationCompat;
 
@@ -14,6 +16,7 @@ public class FloatingMicService extends Service {
     private View floatView;
     private TextView micBtn, badge;
     private int touchSlop;
+    private ValueAnimator borderAnim;
 
     @Override
     public void onCreate() {
@@ -51,11 +54,6 @@ public class FloatingMicService extends Service {
 
     private void stylePill(boolean listening) {
         if (micBtn == null) return;
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.BLACK);
-        bg.setCornerRadius(40f);
-        bg.setStroke(4, Color.parseColor(listening ? "#FF003C" : "#00F0FF"));
-        micBtn.setBackground(bg);
         micBtn.setTextColor(Color.parseColor(listening ? "#FF003C" : "#00F0FF"));
         micBtn.setText(listening ? " ● REC " : " MIC ");
     }
@@ -76,7 +74,43 @@ public class FloatingMicService extends Service {
         micBtn = new TextView(this);
         micBtn.setTextSize(14);
         micBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        micBtn.setPadding(24, 16, 24, 16);
+        micBtn.setPadding(26, 16, 26, 16);
+
+        final int[] colors = {
+            Color.parseColor("#00F0FF"), Color.parseColor("#FF003C"),
+            Color.parseColor("#FFE600"), Color.parseColor("#FF6B00"),
+            Color.parseColor("#00FF66"), Color.parseColor("#00F0FF")
+        };
+        final float[] angle = {0f};
+        Drawable neonBg = new Drawable() {
+            final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Matrix m = new Matrix();
+            @Override public void draw(Canvas c) {
+                Rect b = getBounds();
+                RectF rf = new RectF(b.left + 3, b.top + 3, b.right - 3, b.bottom - 3);
+                fill.setColor(Color.BLACK);
+                c.drawRoundRect(rf, 40f, 40f, fill);
+                SweepGradient sg = new SweepGradient(rf.centerX(), rf.centerY(), colors, null);
+                m.setRotate(angle[0], rf.centerX(), rf.centerY());
+                sg.setLocalMatrix(m);
+                stroke.setShader(sg);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(5f);
+                c.drawRoundRect(rf, 40f, 40f, stroke);
+            }
+            @Override public void setAlpha(int a) {}
+            @Override public void setColorFilter(ColorFilter cf) {}
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+        micBtn.setBackground(neonBg);
+        borderAnim = ValueAnimator.ofFloat(0f, 360f);
+        borderAnim.setDuration(2200);
+        borderAnim.setRepeatCount(ValueAnimator.INFINITE);
+        borderAnim.setInterpolator(new LinearInterpolator());
+        borderAnim.addUpdateListener(a -> { angle[0] = (float) a.getAnimatedValue(); micBtn.invalidate(); });
+        borderAnim.start();
+
         stylePill(VoskActivity.isRecording());
 
         badge = new TextView(this);
@@ -112,7 +146,9 @@ public class FloatingMicService extends Service {
     }
 
     @Override public void onDestroy() {
-        super.onDestroy(); VoskActivity.setEngineListener(null);
+        super.onDestroy();
+        if (borderAnim != null) borderAnim.cancel();
+        VoskActivity.setEngineListener(null);
         if (floatView != null && wm != null) wm.removeView(floatView);
     }
     @Override public IBinder onBind(Intent intent) { return null; }
