@@ -13,18 +13,36 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class StudioEngine(private val ctx: Context) {
-    private val dir = File(ctx.filesDir, "nvidia_parakeet_fp32")
-    private val baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2/resolve/main/"
-    private val files = listOf("tokens.txt", "joiner.onnx", "decoder.onnx", "encoder.onnx", "encoder.weights")
+    fun interface ProgressCb {
+        fun onProgress(msg: String)
+    }
+
+    private val legDir = File(ctx.filesDir, "nvidia_parakeet_int8")
+    private val ultDir = File(ctx.filesDir, "nvidia_parakeet_fp32")
 
     private var recognizer: OfflineRecognizer? = null
+    private var activeTier: String = ""
     private var recorder: AudioRecord? = null
     @Volatile private var recording = false
     private val pcmBuf = ByteArrayOutputStream()
 
     fun isReady(): Boolean = recognizer != null
 
-    fun init(onProgress: (String) -> Unit) {
+    fun init(tier: String, onProgress: ProgressCb) {
+        if (recognizer != null && activeTier == tier) return
+        recognizer?.release(); recognizer = null
+
+        val isInt8 = (tier == "legendary")
+        val dir = if (isInt8) legDir else ultDir
+        val baseUrl = if (isInt8)
+            "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/"
+        else
+            "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2/resolve/main/"
+        val files = if (isInt8)
+            listOf("tokens.txt", "joiner.int8.onnx", "decoder.int8.onnx", "encoder.int8.onnx")
+        else
+            listOf("tokens.txt", "joiner.onnx", "decoder.onnx", "encoder.onnx", "encoder.weights")
+
         dir.mkdirs()
         for (name in files) {
             val f = File(dir, name)
@@ -32,14 +50,14 @@ class StudioEngine(private val ctx: Context) {
                 downloadFile(baseUrl + name, f, name, onProgress)
             }
         }
-        onProgress("Loading 4GB+ NVIDIA Parakeet...")
+        onProgress.onProgress(if (isInt8) "Loading Parakeet INT8..." else "Loading Parakeet FP32...")
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
             modelConfig = OfflineModelConfig(
                 transducer = OfflineTransducerModelConfig(
-                    encoder = File(dir, "encoder.onnx").absolutePath,
-                    decoder = File(dir, "decoder.onnx").absolutePath,
-                    joiner = File(dir, "joiner.onnx").absolutePath
+                    encoder = File(dir, if (isInt8) "encoder.int8.onnx" else "encoder.onnx").absolutePath,
+                    decoder = File(dir, if (isInt8) "decoder.int8.onnx" else "decoder.onnx").absolutePath,
+                    joiner = File(dir, if (isInt8) "joiner.int8.onnx" else "joiner.onnx").absolutePath
                 ),
                 tokens = File(dir, "tokens.txt").absolutePath,
                 modelType = "nemo_transducer",
@@ -47,6 +65,7 @@ class StudioEngine(private val ctx: Context) {
             )
         )
         recognizer = OfflineRecognizer(config = config)
+        activeTier = tier
     }
 
     @SuppressLint("MissingPermission")
@@ -85,12 +104,13 @@ class StudioEngine(private val ctx: Context) {
         return text
     }
 
-    fun deleteModel() {
-        recognizer?.release(); recognizer = null
-        dir.deleteRecursively()
+    fun deleteAllModels() {
+        recognizer?.release(); recognizer = null; activeTier = ""
+        legDir.deleteRecursively()
+        ultDir.deleteRecursively()
     }
 
-    private fun downloadFile(urlStr: String, out: File, label: String, onProgress: (String) -> Unit) {
+    private fun downloadFile(urlStr: String, out: File, label: String, onProgress: ProgressCb) {
         val tmp = File(out.parentFile, out.name + ".part")
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true; connectTimeout = 20000; readTimeout = 30000; connect()
@@ -109,7 +129,7 @@ class StudioEngine(private val ctx: Context) {
                         if (mb != lastMb) {
                             lastMb = mb
                             val msg = if (total > 0) "$label ${mb}/${total / (1024 * 1024)}MB" else "$label ${mb}MB"
-                            onProgress(msg)
+                            onProgress.onProgress(msg)
                         }
                     }
                 }
