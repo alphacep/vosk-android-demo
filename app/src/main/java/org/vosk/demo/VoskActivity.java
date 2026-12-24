@@ -46,14 +46,15 @@ public class VoskActivity extends Activity {
     }
 
     private static final String[] LANG_NAMES = {
-        "👑 Ultimate Studio Tier (4GB+ NVIDIA Parakeet)",
+        "⚡ Ultimate Power-Creep (Parakeet FP32 • ~2.4 GB / 5GB RAM)",
+        "👑 Legendary Tier (Parakeet INT8 • ~661 MB / 2GB RAM)",
         "English (Moonshine • High Accuracy ~245 MB)",
         "Hindi / हिन्दी (Vosk • ~42 MB)", "Spanish / Español (Vosk • ~39 MB)",
         "French / Français (Vosk • ~41 MB)", "German / Deutsch (Vosk • ~45 MB)", "Japanese / 日本語 (Vosk • ~48 MB)"
     };
-    private static final String[] LANG_CODES = {"studio", "en", "hi", "es", "fr", "de", "ja"};
+    private static final String[] LANG_CODES = {"ultimate", "legendary", "en", "hi", "es", "fr", "de", "ja"};
     private static final String[] VOSK_URLS = {
-        "", "", "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip",
+        "", "", "", "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip",
         "https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip",
@@ -303,7 +304,7 @@ public class VoskActivity extends Activity {
             .setItems(opts, (d, idx) -> {
                 if (idx == LANG_NAMES.length) { showDeleteModelsDialog(); return; }
                 String code = LANG_CODES[idx];
-                if (code.equals("studio")) { checkStudioHardwareGate(); return; }
+                if (code.equals("ultimate") || code.equals("legendary")) { checkParakeetGate(code); return; }
                 if (code.equals("en")) { prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en"); }
                 else showAccuracyWarning(idx);
             });
@@ -311,46 +312,53 @@ public class VoskActivity extends Activity {
         showNeon(b.create(), "#00F0FF");
     }
 
-    private void checkStudioHardwareGate() {
+    private void checkParakeetGate(String tier) {
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
         am.getMemoryInfo(mi);
         double ramGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
         boolean dev = prefs.getBoolean("dev_override", false);
+        boolean isUlt = tier.equals("ultimate");
+        double reqRam = isUlt ? 15.0 : 9.5;
 
-        if (ramGb >= 10.0 || dev) {
-            Toast.makeText(this, dev ? "👑 Creator Mode Active — Loading NVIDIA Parakeet" : "👑 Flagship RAM Verified (" + String.format(Locale.US, "%.1f GB", ramGb) + ")", Toast.LENGTH_LONG).show();
-            prefs.edit().putString("selected_lang", "studio").apply(); initLanguage("studio");
+        if (ramGb >= reqRam || dev) {
+            Toast.makeText(this, dev ? "👑 Creator Mode — Loading " + tier.toUpperCase() : "RAM Verified (" + String.format(Locale.US, "%.1f GB", ramGb) + ")", Toast.LENGTH_LONG).show();
+            prefs.edit().putString("selected_lang", tier).apply(); initLanguage(tier);
             return;
         }
 
+        String title = isUlt ? "⚡ EXTREME HARDWARE REQUIRED" : "👑 Legendary Hardware Check";
+        String body = isUlt
+            ? String.format(Locale.US, "WARNING: Ultimate Power-Creep (Parakeet FP32, ~2.4 GB download / 4-5 GB RAM) requires a 16-24 GB RAM beast (RedMagic Golden Saga / Gaming PC / $3,300 flagship).\n\nDetected: %.1f GB RAM.\nRunning this on a normal phone WILL overheat or crash.", ramGb)
+            : String.format(Locale.US, "Legendary Tier (Parakeet INT8, ~661 MB download / 1.5-2 GB RAM) requires 10-12 GB+ RAM (Samsung S26 Ultra / Mid-Range PC).\n\nDetected: %.1f GB RAM.\nIt may lag or close background apps on 4-6 GB phones.", ramGb);
+
         TextView msg = new TextView(this);
-        msg.setText(String.format(Locale.US, "Ultimate Studio Tier (4GB+ NVIDIA Parakeet) requires 12 GB+ RAM & active cooling.\n\nDetected: %.1f GB RAM.\nYour device will overheat. Defaulting to Optimized Mobile Engine.", ramGb));
+        msg.setText(body);
         msg.setTextColor(Color.WHITE);
         msg.setPadding(55, 30, 55, 10);
         msg.setTextSize(14);
         final int[] taps = {0};
 
-        AlertDialog d = darkBuilder().setTitle("👑 Hardware Check Failed")
+        AlertDialog d = darkBuilder().setTitle(title)
             .setView(msg)
             .setPositiveButton("Use Moonshine (EN)", (dlg, w) -> { prefs.edit().putString("selected_lang", "en").apply(); initLanguage("en"); })
             .create();
         msg.setOnClickListener(v -> {
             taps[0]++;
-            if (taps[0] >= 5) { d.dismiss(); showDevCodePrompt(); }
+            if (taps[0] >= 5) { d.dismiss(); showDevCodePrompt(tier); }
         });
-        showNeon(d, "#FF003C");
+        showNeon(d, isUlt ? "#FF003C" : "#FFE600");
     }
 
-    private void showDevCodePrompt() {
+    private void showDevCodePrompt(String tier) {
         EditText in = new EditText(this);
         in.setHint("Enter Creator Code"); in.setTextColor(Color.WHITE);
         showNeon(darkBuilder().setTitle("🔐 Developer Override").setView(in)
             .setPositiveButton("Unlock", (d, w) -> {
                 if (in.getText().toString().trim().equals("XTALK-888")) {
-                    prefs.edit().putBoolean("dev_override", true).putString("selected_lang", "studio").apply();
+                    prefs.edit().putBoolean("dev_override", true).putString("selected_lang", tier).apply();
                     Toast.makeText(this, "Hello Creator! Developer Mode Unlocked 👑", Toast.LENGTH_LONG).show();
-                    initLanguage("studio");
+                    initLanguage(tier);
                 } else Toast.makeText(this, "Invalid Code", Toast.LENGTH_SHORT).show();
             }).setNegativeButton("Cancel", null).create(), "#FFE600");
     }
@@ -365,7 +373,7 @@ public class VoskActivity extends Activity {
 
     private void showDeleteModelsDialog() {
         showNeon(darkBuilder().setTitle("Unload & Delete Models")
-            .setItems(new String[]{"Delete English (Moonshine ~245 MB)", "Delete Other Languages (Vosk)", "Delete Studio (NVIDIA Parakeet ~2.4 GB)"}, (d, which) -> {
+            .setItems(new String[]{"Delete English (Moonshine ~245 MB)", "Delete Other Languages (Vosk)", "Delete Parakeet Tiers (INT8 + FP32)"}, (d, which) -> {
                 setLoadingAnim(true); stopEngines();
                 new Thread(() -> {
                     if (which == 0) {
@@ -373,18 +381,21 @@ public class VoskActivity extends Activity {
                         File[] files = getFilesDir().listFiles();
                         if (files != null) for (File f : files) {
                             String n = f.getName();
-                            if (!n.startsWith("voicevault_") && !n.equals("vosk_models") && !n.equals("words_alpha.txt") && !n.equals("nvidia_parakeet_fp32")) deleteRecursive(f);
+                            if (!n.startsWith("voicevault_") && !n.equals("vosk_models") && !n.equals("words_alpha.txt") && !n.startsWith("nvidia_parakeet_")) deleteRecursive(f);
                         }
                     } else if (which == 1) {
                         deleteRecursive(voskRootDir);
                     } else {
-                        if (studioEngine != null) studioEngine.deleteModel();
-                        else deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_fp32"));
+                        if (studioEngine != null) studioEngine.deleteAllModels();
+                        else {
+                            deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_int8"));
+                            deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_fp32"));
+                        }
                     }
                     runOnUiThread(() -> {
                         setLoadingAnim(false);
                         Toast.makeText(this, "Deleted model!", Toast.LENGTH_SHORT).show();
-                        if ((activeLang.equals("en") && which == 0) || (activeLang.equals("studio") && which == 2) || (!activeLang.equals("en") && !activeLang.equals("studio") && which == 1)) {
+                        if ((activeLang.equals("en") && which == 0) || ((activeLang.equals("legendary") || activeLang.equals("ultimate")) && which == 2) || (!activeLang.equals("en") && !activeLang.equals("legendary") && !activeLang.equals("ultimate") && which == 1)) {
                             prefs.edit().remove("selected_lang").apply(); activeLang = "";
                             langBtn.setText("Lang"); micButton.setEnabled(false); micButton.setText("Select language...");
                         }
@@ -403,18 +414,24 @@ public class VoskActivity extends Activity {
         });
     }
 
+    private boolean isParakeet(String code) {
+        return code.equals("legendary") || code.equals("ultimate");
+    }
+
     private void initLanguage(String code) {
-        if (code.equals("studio")) {
-            stopEngines(); activeLang = "studio"; langBtn.setText("STUDIO");
-            micButton.setEnabled(false); micButton.setText("Loading NVIDIA Parakeet...");
+        if (isParakeet(code)) {
+            stopEngines(); activeLang = code;
+            String tag = code.equals("ultimate") ? "ULT" : "LEG";
+            langBtn.setText(tag);
+            micButton.setEnabled(false); micButton.setText("Loading Parakeet " + tag + "...");
             setLoadingAnim(true);
             if (studioEngine == null) studioEngine = new StudioEngine(this);
             worker.execute(() -> {
                 try {
-                    studioEngine.init(msg -> runOnUiThread(() -> langBtn.setText(msg)));
-                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("STUDIO"); micButton.setText("Start Speaking (STUDIO)"); micButton.setEnabled(true); });
+                    studioEngine.init(code, msg -> runOnUiThread(() -> langBtn.setText(msg)));
+                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText(tag); micButton.setText("Start Speaking (" + tag + ")"); micButton.setEnabled(true); });
                 } catch (Exception e) {
-                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("Retry"); resultView.setText("Studio Error: " + e.getMessage()); });
+                    runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("Retry"); resultView.setText("Parakeet Error: " + e.getMessage()); });
                 }
             });
             return;
@@ -432,7 +449,7 @@ public class VoskActivity extends Activity {
             });
             return;
         }
-        int idx = 2; for (int i = 2; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
+        int idx = 3; for (int i = 3; i < LANG_CODES.length; i++) if (LANG_CODES[i].equals(code)) idx = i;
         final String url = VOSK_URLS[idx]; final File langDir = new File(voskRootDir, code);
         setLoadingAnim(true);
         new Thread(() -> {
@@ -488,7 +505,7 @@ public class VoskActivity extends Activity {
     public void toggleListening() {
         if (activeLang.isEmpty()) { showLanguageMenu(true); return; }
         if (isListening) {
-            if (activeLang.equals("studio") && studioEngine != null) {
+            if (isParakeet(activeLang) && studioEngine != null) {
                 String res = studioEngine.stopAndTranscribe();
                 if (!res.isEmpty()) appendCommitted(res);
             }
@@ -496,11 +513,11 @@ public class VoskActivity extends Activity {
             copyText(committedText.toString().trim(), "Copied!"); updateDisplay(); return;
         }
         micButton.setTextColor(Color.parseColor("#FF003C"));
-        if (activeLang.equals("studio") && studioEngine != null) {
+        if (isParakeet(activeLang) && studioEngine != null) {
             studioEngine.startRecording();
             isListening = true;
             if (engineListener != null) engineListener.onStateChanged(true);
-            micButton.setText("● REC (STUDIO) - Tap to Stop");
+            micButton.setText("● REC (" + activeLang.toUpperCase() + ") - Tap to Stop");
         } else if (activeLang.equals("en")) {
             worker.execute(() -> {
                 try {
