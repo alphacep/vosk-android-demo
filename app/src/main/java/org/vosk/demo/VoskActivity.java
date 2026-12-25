@@ -64,7 +64,7 @@ public class VoskActivity extends Activity {
     private MicTranscriber moonshineMic;
     private Model voskModel;
     private SpeechService voskService;
-    private StudioEngine studioEngine;
+    private Object studioEngineObj; // Lazy loaded to prevent JNI crash on boot
     private TextView resultView;
     private Button micButton, saveClearBtn, historyBtn, langBtn, macroBtn, shareBtn, floatBtn;
     private ProgressBar loaderBar;
@@ -386,11 +386,14 @@ public class VoskActivity extends Activity {
                     } else if (which == 1) {
                         deleteRecursive(voskRootDir);
                     } else {
-                        if (studioEngine != null) studioEngine.deleteAllModels();
-                        else {
-                            deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_int8"));
-                            deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_fp32"));
-                        }
+                        try {
+                            if (studioEngineObj != null) {
+                                ((StudioEngine) studioEngineObj).deleteAllModels();
+                            } else {
+                                deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_int8"));
+                                deleteRecursive(new File(getFilesDir(), "nvidia_parakeet_fp32"));
+                            }
+                        } catch (Throwable ignored) {}
                     }
                     runOnUiThread(() -> {
                         setLoadingAnim(false);
@@ -425,12 +428,15 @@ public class VoskActivity extends Activity {
             langBtn.setText(tag);
             micButton.setEnabled(false); micButton.setText("Loading Parakeet " + tag + "...");
             setLoadingAnim(true);
-            if (studioEngine == null) studioEngine = new StudioEngine(this);
             worker.execute(() -> {
                 try {
-                    studioEngine.init(code, msg -> runOnUiThread(() -> langBtn.setText(msg)));
+                    if (studioEngineObj == null) {
+                        studioEngineObj = new StudioEngine(VoskActivity.this);
+                    }
+                    final StudioEngine se = (StudioEngine) studioEngineObj;
+                    se.init(code, msg -> runOnUiThread(() -> langBtn.setText(msg)));
                     runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText(tag); micButton.setText("Start Speaking (" + tag + ")"); micButton.setEnabled(true); });
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     runOnUiThread(() -> { setLoadingAnim(false); langBtn.setText("Retry"); resultView.setText("Parakeet Error: " + e.getMessage()); });
                 }
             });
@@ -505,19 +511,26 @@ public class VoskActivity extends Activity {
     public void toggleListening() {
         if (activeLang.isEmpty()) { showLanguageMenu(true); return; }
         if (isListening) {
-            if (isParakeet(activeLang) && studioEngine != null) {
-                String res = studioEngine.stopAndTranscribe();
-                if (!res.isEmpty()) appendCommitted(res);
+            if (isParakeet(activeLang) && studioEngineObj != null) {
+                try {
+                    String res = ((StudioEngine) studioEngineObj).stopAndTranscribe();
+                    if (!res.isEmpty()) appendCommitted(res);
+                } catch (Throwable ignored) {}
             }
             stopEngines(); micButton.setText("Start Speaking (" + activeLang.toUpperCase() + ")");
             copyText(committedText.toString().trim(), "Copied!"); updateDisplay(); return;
         }
         micButton.setTextColor(Color.parseColor("#FF003C"));
-        if (isParakeet(activeLang) && studioEngine != null) {
-            studioEngine.startRecording();
-            isListening = true;
-            if (engineListener != null) engineListener.onStateChanged(true);
-            micButton.setText("● REC (" + activeLang.toUpperCase() + ") - Tap to Stop");
+        if (isParakeet(activeLang) && studioEngineObj != null) {
+            try {
+                ((StudioEngine) studioEngineObj).startRecording();
+                isListening = true;
+                if (engineListener != null) engineListener.onStateChanged(true);
+                micButton.setText("● REC (" + activeLang.toUpperCase() + ") - Tap to Stop");
+            } catch (Throwable e) {
+                micButton.setTextColor(Color.parseColor("#00F0FF"));
+                resultView.setText("Studio Mic Error: " + e.getMessage());
+            }
         } else if (activeLang.equals("en")) {
             worker.execute(() -> {
                 try {
