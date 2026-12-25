@@ -26,8 +26,11 @@ android {
     }
 
     packagingOptions {
-        pickFirst '**/libc++_shared.so'
-        pickFirst '**/libonnxruntime.so'
+        jniLibs {
+            pickFirsts += ['**/libc++_shared.so']
+            // Force sherpa's onnxruntime symbols to take priority
+            pickFirsts += ['**/libonnxruntime.so']
+        }
     }
 
     compileOptions {
@@ -44,6 +47,7 @@ dependencies {
     implementation 'com.google.android.material:material:1.9.0'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.alphacephei:vosk-android:0.3.75@aar'
-    implementation 'ai.moonshine:moonshine-voice:0.1.6'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.17.1'
     implementation 'com.github.k2-fsa:sherpa-onnx:v1.13.1'
+    implementation 'ai.moonshine:moonshine-voice:0.1.6'
 }
